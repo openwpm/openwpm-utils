@@ -160,6 +160,11 @@ def load(
     if not crawls:
         raise ValueError(f"no visits in {path}")
     visits = pd.concat([crawl.visits for crawl in crawls])
+    outside = pd.concat([crawl.outside_visits for crawl in crawls], axis=1).sum(axis=1)
+    if not set(COOKIE_TABLES) & set(visits):
+        # Parquet without any storage record. Missing, it would not be compared.
+        visits[COOKIE_TABLES[0]] = 0
+        outside[COOKIE_TABLES[0]] = 0
     recorded = [name for name in RECORDED if name in visits]
     visits[recorded] = visits[recorded].fillna(0).astype(int)
     if visits.index.has_duplicates:
@@ -168,9 +173,7 @@ def load(
         [part for crawl in crawls for part in crawl.parts],
         visits,
         pd.concat([crawl.symbols for crawl in crawls], ignore_index=True),
-        pd.concat([crawl.outside_visits for crawl in crawls], axis=1)
-        .sum(axis=1)
-        .astype(int),
+        outside.astype(int),
     )
 
 

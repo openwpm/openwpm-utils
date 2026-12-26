@@ -142,6 +142,17 @@ def test_compare(tmp_path: Path, write: Write) -> None:
     assert requests(a.index)[:3] == pytest.approx([11, 8, (1 - 3) / 6])
 
 
+def test_compare_without_storage_records(tmp_path: Path, write: Write) -> None:
+    a = final_visits(load(write(tmp_path / "a", CRAWL_A)))
+    crawl_b = load(write(tmp_path / "b", CRAWL_B))
+    b = final_visits(crawl_b)
+    table = compare.compare_measures(
+        compare.measures(a, a.index), compare.measures(b, a.index)
+    )
+    assert [*table.loc["storage_changes", ["A", "B"]]] == [4, 0]
+    assert [*quality.coverage(crawl_b).loc["storage_changes"]] == [0, 0, 0, 0, 0]
+
+
 def test_symbols(tmp_path: Path, write: Write) -> None:
     a = load(write(tmp_path / "a", CRAWL_A))
     b = load(write(tmp_path / "b", CRAWL_B))
