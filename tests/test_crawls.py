@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from crawls import FINALIZE, GET, OK, TIMEOUT, visit, write_parquet, write_sqlite
 
-from openwpm_utils import final_visits, load, quality, read_table, tables
+from openwpm_utils import _tables, final_visits, load, quality, read_table
 
 Write = Callable[..., Path]
 
@@ -18,7 +18,7 @@ Write = Callable[..., Path]
 @pytest.fixture(params=[(write_sqlite, 1), (write_sqlite, 100), (write_parquet, 1)])
 def write(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Write:
     write: Write = request.param[0]
-    monkeypatch.setattr(tables, "CHUNK_ROWS", request.param[1])
+    monkeypatch.setattr(_tables, "CHUNK_ROWS", request.param[1])
     return write
 
 
@@ -144,7 +144,7 @@ def test_what_a_visit_recorded(tmp_path: Path, write: Write) -> None:
         "third-party requests": 2,
         "third-party domains": 1,  # two hosts of tracker.co.uk
         "cookies": 4,
-        "JS symbols": 4,
+        "JS pairs": 4,
     }
     assert crawl.outside_visits[lambda n: n > 0].to_dict() == {
         "dns_responses": 2,
@@ -253,24 +253,11 @@ def test_older_crawls(tmp_path: Path) -> None:
 
 
 def test_crawls_before_v0_14(tmp_path: Path) -> None:
-    def write(version: str | bytes, *commands: tuple[str, str]) -> Path:
-        path = tmp_path / f"{len(list(tmp_path.iterdir()))}.sqlite"
-        task = [{"openwpm_version": version}]
-        return write_sqlite(path, visit(1, "a.com", *commands), {"task": task})
-
-    # The recorded version can be that of another repository, or only a commit.
-    for version in ("v0.3.0", "0123456"):
-        assert load(write(version, *OK)).visits.outcome.to_list() == ["ok"]
-
     old = [(f"<class 'openwpm.Commands.Types.{name}'>", "ok") for name, _ in OK]
-    for recorded in (b"0123456", "v2.0"):
-        name = recorded.decode() if isinstance(recorded, bytes) else recorded
-        with pytest.raises(ValueError, match=rf"before v0\.14, .* version: {name}$"):
-            load(write(recorded, *old))
-    with pytest.raises(ValueError, match=r"before v0\.14, which is not supported$"):
+    with pytest.raises(ValueError, match=r"before v0\.14"):
         load(write_parquet(tmp_path / "parquet", visit(1, "a.com", *old)))
 
-    path = write("v0.11.0")
+    path = write_sqlite(tmp_path / "crawl.sqlite", visit(1, "a.com"))
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("ALTER TABLE site_visits ADD crawl_id")
     with pytest.raises(ValueError, match=r"before v0\.14"):

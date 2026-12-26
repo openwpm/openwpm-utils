@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from openwpm_utils.crawl import COOKIE_TABLES, OUTCOMES, TABLES, Crawl, final_visits
+from openwpm_utils._crawl import COOKIE_TABLES, OUTCOMES, TABLES, Crawl, final_visits
 
 
 def outcome_table(crawl: Crawl) -> pd.DataFrame:

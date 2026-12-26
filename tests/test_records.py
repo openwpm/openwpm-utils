@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from openwpm_utils import script_urls, site_mean
-from openwpm_utils.records import third_parties
+from openwpm_utils._records import third_parties
 
 
 def test_third_parties() -> None:
@@ -36,6 +36,7 @@ def test_script_urls() -> None:
     }
     assert script_urls("\n".join(frames)) == list(frames.values())
     assert script_urls("") == script_urls(None) == []
+    assert pd.Series([float("nan")]).map(script_urls).to_list() == [[]]
 
 
 def test_site_mean() -> None:
@@ -46,6 +47,8 @@ def test_site_mean() -> None:
     assert site_mean(skewed[4:23]) == few
     with pytest.raises(ValueError, match="1 of 30 sites have no value"):
         site_mean(skewed.where(skewed < 100))
+    with pytest.raises(ValueError, match="several entries for a site"):
+        site_mean(pd.concat([skewed, skewed]))
 
 
 def test_site_mean_with_weights() -> None:

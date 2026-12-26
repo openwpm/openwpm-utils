@@ -27,11 +27,27 @@ images = requests[requests.resource_type == "image"]
 print(site_mean(images.groupby("site_url").size().reindex(ok, fill_value=0)))
 ```
 
-- `openwpm_utils`: `load`, `final_visits`, `read_table`, `script_urls`, `site_mean`
-- `openwpm_utils.quality`: which visits failed, were retried or recorded nothing
-- `openwpm_utils.compare`: differences between two crawls, and whether they exceed chance
+`Comparison` pairs two crawls by site. It works out the sites that both visited, and raises
+if you ask for one that they did not:
 
-The scripts in OpenWPM's `analysis` directory show how to use them.
+```python
+from openwpm_utils import Comparison
+
+a, b, a2, b2 = (load(f"datadir/{name}.sqlite") for name in ("a", "b", "a2", "b2"))
+everywhere = Comparison(a, b)  # a site that failed counts as 0
+print(everywhere.outcome_changes(), everywhere.measures(), everywhere.symbols())
+print(Comparison(a, b, sites=everywhere.ok).measures())  # only sites ok in both
+```
+
+Pages change between visits, so two crawls always differ. To tell a difference from chance,
+crawl both configurations twice:
+
+```python
+distance, shift = Comparison(a, b, floors=[(a, a2), (b, b2)]).noise()
+```
+
+`openwpm_utils.quality` shows which visits failed, were retried or recorded nothing. The
+scripts in OpenWPM's `analysis` directory use all of this.
 
 ## Development
 

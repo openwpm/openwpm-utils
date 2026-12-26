@@ -1,13 +1,11 @@
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
-from crawls import OK, TIMEOUT, visit, write_parquet, write_sqlite
+from crawls import OK, TIMEOUT, Records, visit, write_parquet, write_sqlite
 
-from openwpm_utils import Crawl, compare, final_visits, load
+from openwpm_utils import Comparison, Crawl, load
 
-SITES = pd.Index(["a.com", "b.com", "c.com", "d.com"])
 NAN = float("nan")
 
 
@@ -32,20 +30,16 @@ def crawls(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Crawl, Crawl
 
 
 def test_compare(crawls: tuple[Crawl, Crawl]) -> None:
-    a, b = crawls
-    final_a, final_b = final_visits(a), final_visits(b)
+    comparison = Comparison(*crawls)
+    assert [*comparison.sites] == ["a.com", "b.com", "c.com", "d.com"]
+    assert [*comparison.ok] == ["a.com", "b.com", "c.com"]
 
-    changes = compare.outcome_changes(final_a, final_b)
+    changes = comparison.outcome_changes()
     assert changes.loc["ok", "ok"] == 3
     assert changes.loc["timeout", "ok"] == 1
     assert changes.to_numpy().sum() == 4
-    outcomes = compare.outcome_differences(a, b, SITES)
-    assert [*outcomes.loc["d.com"]] == [1, 0, -1, 0, 0, 0]
-    assert not outcomes.drop("d.com").any(axis=None)
 
-    table = compare.compare_measures(
-        compare.measures(final_a, SITES), compare.measures(final_b, SITES)
-    )
+    table = comparison.measures()
     # The requests of the timeout do not count: log2((1 + 1) / (0 + 1)).
     assert dict(table.loc["http_requests"]) == pytest.approx(
         {
@@ -63,10 +57,11 @@ def test_compare(crawls: tuple[Crawl, Crawl]) -> None:
     )
     assert [*table.loc["storage_changes", ["A", "B"]]] == [0, 0]
 
-    matched = compare.match_symbols(
-        compare.site_symbols(a, final_a, SITES), compare.site_symbols(b, final_b, SITES)
-    )
-    symbols = compare.symbol_table(matched)
+    triples = comparison.triples.set_index(["site_url", "symbol"])
+    names = ["calls_a", "calls_b", "both", "A only", "B only"]
+    assert [*triples.loc[("a.com", "x"), names]] == [2, 1, True, False, False]
+    assert [*triples.loc[("d.com", "x"), names]] == [0, 1, False, False, True]
+    symbols = comparison.symbols()
     assert symbols.index[0] == ("v", "get")  # the largest net difference
     assert symbols.to_dict("index") == {
         ("v", "get"): {"both": 0, "A only": 2, "B only": 0, "net": -2},
@@ -76,38 +71,72 @@ def test_compare(crawls: tuple[Crawl, Crawl]) -> None:
     }
 
 
-def test_differences(crawls: tuple[Crawl, Crawl]) -> None:
-    pairs = pd.DataFrame({"symbol": ["x", "y"], "operation": "get"})
-    differences = compare.differences(*crawls, SITES, pairs)
-    names = ["http_requests", "JS symbol set", "shared JS symbols", "JS calls"]
-    # a.com: {x, y} with 3 calls against {x} with 1; q and v are not among the pairs.
-    expected = [
-        [1, 1 / 2, np.log2(2 / 3), np.log2(2 / 4)],
-        [0, 1, 1, 1],
-        [0, 0, 0, 0],
-        [1, 1, 1, 1],
-    ]
-    assert differences[names].to_numpy() == pytest.approx(np.array(expected))
+def test_sites(crawls: tuple[Crawl, Crawl]) -> None:
+    some = Comparison(*crawls, sites=["d.com", "a.com", "d.com"])
+    assert [*some.sites] == ["a.com", "d.com"]
+    assert [*some.measures().loc["http_requests", ["A", "B"]]] == [3, 8]
+    assert [*some.symbols().index.get_level_values("symbol")] == ["x", "y", "q"]
+    with pytest.raises(ValueError, match=r"every crawl: only-in-a\.com$"):
+        Comparison(*crawls, sites=["a.com", "only-in-a.com"])
+    with pytest.raises(ValueError, match="no site"):
+        Comparison(*crawls, sites=[])
 
 
-def test_distance_and_shift() -> None:
-    def crawl_pair(*head: int) -> pd.DataFrame:
-        return pd.DataFrame({"n": [*head, *[0] * (20 - len(head))]})
+def test_noise(tmp_path: Path) -> None:
+    def crawl(first_id: int, *head: Records) -> Crawl:
+        """20 sites, 0 to 19; those not in ``head`` record nothing."""
+        ids = range(first_id + len(head), first_id + 20)
+        rest = [visit(i, f"{i % 100:02}", *OK) for i in ids]
+        return load(write_sqlite(tmp_path / f"{first_id}.sqlite", *head, *rest))
 
-    ab = crawl_pair(-8, 6, 2)
-    # A floor of an older OpenWPM has a table that A and B do not both have.
-    floors = [crawl_pair(4, -2), crawl_pair(0, 0, 0, -10).assign(old=1)]
+    a = crawl(
+        100,
+        visit(100, "00", *OK, requests=3, symbols="xxyq"),
+        visit(101, "01", *OK, symbols="x"),
+        visit(102, "02", *TIMEOUT, requests=9),
+    )
+    b = crawl(
+        200,
+        visit(200, "00", *OK, requests=15, symbols="xz"),
+        visit(201, "01", *OK, requests=1, symbols="y"),
+        visit(202, "02", *OK, requests=1),
+    )
+    a2 = crawl(300, visit(300, "00", *OK, requests=1, symbols="xy"))
+    b2 = crawl(400, visit(400, "00", *OK, requests=15, symbols="xy"))
 
-    distance = compare.distance_table(ab, floors)
-    assert distance.index.to_list() == ["n"]
-    row = distance.loc["n"]
-    assert [*row[["A-B", "floor 1", "floor 2"]]] == [16 / 20, 6 / 20, 10 / 20]
-    # Excess per site: 8 - 4 / 2, 6 - 2 / 2, 2, -10 / 2.
-    assert row["excess"] == pytest.approx((6 + 5 + 2 - 5) / 20)
-    assert row["excess low"] < 0 < row["excess"] < row["excess high"]
+    distance, shift = Comparison(a, b, [(a, a2), (b, b2)]).noise()
+    # Requests: A-B 2, 1, 1; floor 1 -1, 0, 0; floor 2 0, -1, -1.
+    row = distance.loc["http_requests"]
+    assert [*row[["A-B", "floor 1", "floor 2"]]] == [4 / 20, 1 / 20, 2 / 20]
+    assert row["excess"] == pytest.approx((1.5 + 0.5 + 0.5) / 20)
+    assert row["excess low"] < row["excess"] < row["excess high"]
+    names = ["A-B", "floor 1", "floor 2"]
+    assert [*shift.loc["http_requests", names]] == [4 / 20, -1 / 20, -2 / 20]
+    assert [*distance.loc["timeout", names]] == [1 / 20, 1 / 20, 0]
+    assert [*shift.loc["ok", names]] == [1 / 20, 1 / 20, 0]
 
-    with pytest.raises(ValueError, match=r"floor 2 lacks \['new'\]"):
-        compare.distance_table(ab.assign(new=1), [floors[0].assign(new=1), floors[1]])
+    # Every crawl recorded x and y. 00: {x, y} with 3 calls against {x} with 1.
+    assert [*distance.loc["JS pair set", names]] == pytest.approx(
+        [(1 / 2 + 1) / 20, 1 / 20, (1 / 2 + 1) / 20]
+    )
+    assert [*shift.loc["shared JS pairs", names]] == pytest.approx(
+        [np.log2(2 / 3) / 20, -1 / 20, (np.log2(3 / 2) - 1) / 20]
+    )
+    assert shift.loc["JS calls", "A-B"] == pytest.approx(-1 / 20)
+    assert "JS pair set" not in shift
 
-    shift = compare.shift_table(ab, floors).loc["n"]
-    assert [*shift[["A-B", "floor 1", "floor 2"]]] == [0, 2 / 20, -10 / 20]
+    silent = crawl(500)
+    distance, _ = Comparison(a, silent, [(a, a2)]).noise()
+    assert not [name for name in distance.index if "JS" in name]
+    with pytest.raises(ValueError, match="without floors"):
+        Comparison(a, b).noise()
+    with pytest.raises(ValueError, match="not the same one twice"):
+        Comparison(a, b, [(a, a)])
+
+
+def test_different_names(tmp_path: Path) -> None:
+    path = write_sqlite(tmp_path / "a.sqlite", visit(1, "a.com", *OK, symbols="x"))
+    renamed = load(path, lambda symbol, _: symbol.upper())
+    with pytest.raises(ValueError, match="same rename_symbol"):
+        Comparison(load(path), renamed)
+    assert [*Comparison(renamed, renamed).symbols().index] == [("X", "get")]

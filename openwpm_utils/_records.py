@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 from tldextract import TLDExtract
 
-from openwpm_utils.tables import read
+from openwpm_utils._tables import read
 
 SYMBOL = ["symbol", "operation"]
 
@@ -112,5 +112,6 @@ def script_urls(call_stack: str | None) -> list[str]:
 
     Innermost first: ``[0]`` made the call and ``[-1]`` started it.
     """
-    frames = (_FRAME.match(line) for line in (call_stack or "").split("\n"))
+    # str: a NULL in a column can be NaN.
+    frames = (_FRAME.match(line) for line in str(call_stack).split("\n"))
     return [frame[1] for frame in frames if frame]

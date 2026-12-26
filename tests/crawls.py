@@ -12,7 +12,6 @@ Records = dict[str, list[dict[str, Any]]]
 
 # The columns of OpenWPM's schema that the package reads. Only SQLite has dtg.
 SCHEMA = {
-    "task": "openwpm_version",
     "site_visits": "visit_id site_url",
     "crawl_history": "visit_id command command_status error retry_number dtg",
     "incomplete_visits": "visit_id",

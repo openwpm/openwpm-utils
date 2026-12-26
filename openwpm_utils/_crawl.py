@@ -10,14 +10,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from openwpm_utils.records import (
+from openwpm_utils._records import (
     RenameSymbol,
     cookies,
     http_status,
     symbol_calls,
     third_parties,
 )
-from openwpm_utils.tables import count_rows, find_parts, read, table_columns
+from openwpm_utils._tables import count_rows, find_parts, read, table_columns
 
 OUTCOMES = ["ok", "blocked", "timeout", "neterror", "error", "incomplete"]
 TABLES = [
@@ -36,7 +36,7 @@ RECORDED = [
     "third-party requests",
     "third-party domains",
     "cookies",
-    "JS symbols",
+    "JS pairs",
 ]
 
 
@@ -47,9 +47,10 @@ class Crawl:
     visits: pd.DataFrame
     """One row per visit_id: site_url, outcome, http_status and what was recorded."""
     symbols: pd.DataFrame
-    """Calls per visit_id, symbol and operation."""
+    """Calls per visit_id, symbol and operation. "JS pairs" counts these rows."""
     outside_visits: pd.Series
     """Rows per table of no visit: visit_id is -1 (between two visits) or unknown."""
+    rename_symbol: RenameSymbol | None = None
 
 
 def outcomes(
@@ -90,11 +91,7 @@ def _load_part(part: Path, rename_symbol: RenameSymbol | None) -> Crawl | None:
     # Until v0.11 browser_id was called crawl_id, until v0.13 a command was its class.
     commands = history.command.astype("str")
     if "crawl_id" in columns or commands.str.startswith("<class ").any():
-        message = f"{part} is from OpenWPM before v0.14, which is not supported"
-        for version in read(part, "task", ["openwpm_version"]).openwpm_version.unique():
-            name = version.decode() if isinstance(version, bytes) else version
-            message += f". Recorded version: {name}"
-        raise ValueError(message)
+        raise ValueError(f"{part} is from OpenWPM before v0.14: not supported")
     # NULL unless the crawl script sets it. Below, NaN means a visit without commands.
     history["retry_number"] = pd.to_numeric(history.retry_number).fillna(0)
     listed = read(part, "incomplete_visits", ["visit_id"]).visit_id
@@ -119,7 +116,7 @@ def _load_part(part: Path, rename_symbol: RenameSymbol | None) -> Crawl | None:
         "third-party requests": third.size(),
         "third-party domains": third.domain.nunique(),
         "cookies": cookies(part),
-        "JS symbols": symbols.groupby("visit_id").size(),
+        "JS pairs": symbols.groupby("visit_id").size(),
     }
     visits = visits.assign(
         **{name: n.reindex(visits.index, fill_value=0) for name, n in counts.items()}
@@ -192,6 +189,7 @@ def load(
         visits,
         pd.concat([crawl.symbols for crawl in crawls], ignore_index=True),
         outside.astype(int),
+        rename_symbol,
     )
 
 
