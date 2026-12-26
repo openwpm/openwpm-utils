@@ -3,10 +3,10 @@
 Load data recorded by [OpenWPM](https://github.com/openwpm/OpenWPM) into pandas, check the
 quality of a crawl and compare crawls.
 
-    pip install openwpm-utils
+    pip install git+https://github.com/openwpm/openwpm-utils
 
 A crawl is a SQLite file, a Parquet directory, or a directory with several of either.
-Load it after the crawl has ended. Crawls made before OpenWPM v0.10 are not supported.
+Load it after the crawl has ended. Crawls made before OpenWPM v0.14 are not supported.
 
 ```python
 from openwpm_utils import final_visits, load, read_table, site_mean

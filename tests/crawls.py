@@ -12,6 +12,7 @@ Records = dict[str, list[dict[str, Any]]]
 
 # The columns of OpenWPM's schema that the package reads. Only SQLite has dtg.
 SCHEMA = {
+    "task": "openwpm_version",
     "site_visits": "visit_id site_url",
     "crawl_history": "visit_id command command_status error retry_number dtg",
     "incomplete_visits": "visit_id",
@@ -80,12 +81,16 @@ def merge(*parts: Records) -> Records:
     return {t: [row for part in parts for row in part.get(t, [])] for t in tables}
 
 
-def write_sqlite(path: Path, *visits: Records) -> Path:
+def task(version: str | bytes) -> Records:
+    return {"task": [{"openwpm_version": version}]}
+
+
+def write_sqlite(path: Path, *visits: Records, version: str | bytes = "0.39.0") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db, db:
         for table, columns in SCHEMA.items():
             db.execute(f"CREATE TABLE {table} ({', '.join(columns.split())})")
-        for table, rows in merge(*visits).items():
+        for table, rows in merge(task(version), *visits).items():
             for row in rows:
                 marks = ", ".join("?" * len(row))
                 insert = f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})"
@@ -94,7 +99,7 @@ def write_sqlite(path: Path, *visits: Records) -> Path:
 
 
 def write_parquet(path: Path, *visits: Records) -> Path:
-    for table, rows in merge(*visits).items():
+    for table, rows in merge(task("0.39.0"), *visits).items():
         if rows:  # OpenWPM writes no directory for an empty table
             columns = [c for c in SCHEMA[table].split() if c != "dtg"]
             schema = pa.schema(

@@ -94,10 +94,12 @@ def symbol_calls(part: Path, rename: RenameSymbol | None = None) -> pd.DataFrame
         ["visit_id", *SYMBOL, "receiver"],
         lambda c: c.value_counts(dropna=False).reset_index(name="calls"),
     )
-    if rename:
+    if rename and len(calls):
         names = calls[["symbol", "receiver"]].drop_duplicates()
         names["renamed"] = [
             rename(symbol, receiver if isinstance(receiver, str) else None)
+            if isinstance(symbol, str)
+            else symbol
             for symbol, receiver in zip(names.symbol, names.receiver, strict=True)
         ]
         calls = calls.merge(names, on=["symbol", "receiver"])

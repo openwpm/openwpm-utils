@@ -1,5 +1,6 @@
 """Load a whole crawl: what became of each visit and what it recorded."""
 
+import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -77,12 +78,27 @@ def outcomes(
     return status.reindex(visit_ids).fillna(pd.Series(default, index=visit_ids))
 
 
+def _check_version(part: Path) -> bool:
+    """Refuse a crawl from before v0.14. False if its version cannot be read."""
+    recorded = read(part, "task", ["openwpm_version"]).openwpm_version.unique()
+    known = len(recorded) > 0
+    for value in recorded:
+        # Until v0.13 the output of `git describe` was stored as bytes.
+        version = value.decode() if isinstance(value, bytes) else str(value)
+        release = re.match(r"v?(\d+)\.(\d+)", version)
+        if not release:
+            known = False
+        elif (int(release[1]), int(release[2])) < (0, 14):
+            raise ValueError(
+                f"{part} was recorded by OpenWPM {version}, according to its task "
+                "table. The oldest supported version is v0.14"
+            )
+    return known
+
+
 def _load_part(part: Path, rename_symbol: RenameSymbol | None) -> Crawl | None:
     if not table_columns(part, "site_visits"):
         return None
-    history_columns = table_columns(part, "crawl_history")
-    if history_columns and "command_status" not in history_columns:
-        raise ValueError(f"{part} is from OpenWPM before v0.10, which is not supported")
     visits = read(part, "site_visits", ["visit_id", "site_url"]).set_index("visit_id")
     history = read(
         part,
@@ -140,6 +156,18 @@ def load(
     function of a module.
     """
     parts = find_parts(Path(path))
+    unknown = [
+        part
+        for part in parts
+        if table_columns(part, "site_visits") and not _check_version(part)
+    ]
+    if unknown:
+        warnings.warn(
+            f"{len(unknown)} of {len(parts)} parts do not say which release of OpenWPM "
+            f"recorded them, e.g. {unknown[0]}. Results are wrong if it is older than "
+            "v0.14",
+            stacklevel=2,
+        )
     load_part = partial(_load_part, rename_symbol=rename_symbol)
     if min(jobs, len(parts)) == 1:
         loaded = [load_part(part) for part in parts]
@@ -158,6 +186,8 @@ def load(
     if not crawls:
         raise ValueError(f"no visits in {path}")
     visits = pd.concat([crawl.visits for crawl in crawls])
+    # The column of a file without responses has no numeric type.
+    visits["http_status"] = pd.to_numeric(visits.http_status)
     outside = pd.concat([c.outside_visits for c in with_tables], axis=1).sum(axis=1)
     if not set(COOKIE_TABLES) & set(visits):
         # Parquet without any storage record. Missing, it would not be compared.
@@ -188,8 +218,9 @@ def final_visits(crawl: Crawl) -> pd.DataFrame:
     Counting every attempt would give the sites that fail more weight.
     """
     # Parquet has no dtg; there, retry_number decides, then visit_id, which is random.
+    # A visit killed during its first command has neither: any other attempt says more.
     ordered = crawl.visits.reset_index().sort_values(
-        ["dtg", "retry_number", "visit_id"]
+        ["dtg", "retry_number", "visit_id"], na_position="first"
     )
     ok = ordered[ordered.outcome == "ok"].drop_duplicates("site_url")
     failed = ordered[~ordered.site_url.isin(ok.site_url)]
@@ -214,4 +245,5 @@ def read_table(crawl: Crawl, table: str, columns: list[str]) -> pd.DataFrame:
         return chunk.assign(site_url=site_url).dropna(subset=["site_url"])
 
     rows = [read(part, table, names, of_these_visits) for part in crawl.parts]
-    return pd.concat(rows, ignore_index=True)
+    # As in read: empty parts would change the column types.
+    return pd.concat([r for r in rows if len(r)] or rows[:1], ignore_index=True)

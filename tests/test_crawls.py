@@ -55,6 +55,8 @@ def test_final_visit_by_date(tmp_path: Path) -> None:
         # Two browsers at once: the second to start was the first to finish.
         visit(4, "c.com", (GET, "ok"), dtg="1"),
         visit(3, "c.com", *OK, dtg="2"),
+        visit(2, "d.com"),  # killed during its first command
+        visit(1, "d.com", *TIMEOUT, retry=1, dtg="1"),
         {
             "crawl_history": visit(4, "c.com", (FINALIZE, "ok"), dtg="3")[
                 "crawl_history"
@@ -62,7 +64,7 @@ def test_final_visit_by_date(tmp_path: Path) -> None:
         },
     )
     chosen = final_visits(load(path)).visit_id.to_dict()
-    assert chosen == {"a.com": 8, "b.com": 5, "c.com": 3}
+    assert chosen == {"a.com": 8, "b.com": 5, "c.com": 3, "d.com": 1}
 
 
 def test_final_visit_without_dates(tmp_path: Path) -> None:
@@ -77,7 +79,7 @@ def test_final_visit_without_dates(tmp_path: Path) -> None:
 
 
 def _receiver_name(symbol: str, receiver: str | None) -> str:
-    return f"{receiver}.{symbol}" if receiver else symbol
+    return (receiver or "?") + "." + symbol
 
 
 def test_what_a_visit_recorded(tmp_path: Path, write: Write) -> None:
@@ -143,8 +145,14 @@ def test_what_a_visit_recorded(tmp_path: Path, write: Write) -> None:
 def test_rename_symbol(tmp_path: Path, write: Write) -> None:
     records = visit(1, "a.com", *OK, symbols="xxy")
     records["javascript"][0]["receiver"] = "Node"
-    symbols = load(write(tmp_path / "crawl.sqlite", records), _receiver_name).symbols
-    assert symbols.set_index("symbol").calls.to_dict() == {"Node.x": 1, "x": 1, "y": 1}
+    records["javascript"][2]["symbol"] = None
+    symbols = load(write(tmp_path / "1.sqlite", records), _receiver_name).symbols
+    calls = symbols.fillna("NULL").set_index("symbol").calls
+    assert calls.to_dict() == {"Node.x": 1, "?.x": 1, "NULL": 1}
+
+    silent = write(tmp_path / "2.sqlite", visit(2, "b.com", *OK))
+    renamed = load(silent, _receiver_name).symbols
+    assert renamed.dtypes.equals(load(silent).symbols.dtypes)
 
 
 def test_quality(tmp_path: Path) -> None:
@@ -231,19 +239,46 @@ def test_older_crawls(tmp_path: Path) -> None:
     mixed = load(tmp_path).visits
     assert mixed.javascript_cookies.to_dict() == {1: 3, 2: 0}
 
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("ALTER TABLE crawl_history RENAME command_status TO bool_success")
-    with pytest.raises(ValueError, match=r"old\.sqlite is from OpenWPM before v0\.10"):
-        load(path)
+
+def test_versions(tmp_path: Path) -> None:
+    def write(i: int, version: str | bytes) -> Path:
+        records = visit(i, f"{i}.com", *OK)
+        return write_sqlite(tmp_path / f"{i}.sqlite", records, version=version)
+
+    write(1, "0.39.0")
+    write(2, "v0.39.0-12-gabc1234")
+    write(3, "v0.14.0")
+    write(4, "v1.0.0")
+    assert len(load(tmp_path).visits) == 4
+
+    write(5, b"0123456")
+    write(6, "@openwpm/webext-instrumentation@0.2.0")  # older crawls recorded this tag
+    shutil.rmtree(write_parquet(tmp_path / "7", visit(7, "7.com", *OK)) / "task")
+    with pytest.warns(UserWarning, match="3 of 7 parts do not say") as warned:
+        assert len(load(tmp_path, jobs=2).visits) == 7
+    assert len(warned) == 1
+
+    with pytest.raises(ValueError, match=r"8\.sqlite .* 0\.9\.0, .* is v0\.14$"):
+        load(write(8, "0.9.0"))
+    with pytest.raises(ValueError, match=r"9\.sqlite .* v0\.13\.0-13-ge338bb2, "):
+        load(write(9, b"v0.13.0-13-ge338bb2"))
+    with pytest.raises(ValueError, match="oldest supported"):
+        load(tmp_path)
 
 
 def test_several_files(tmp_path: Path) -> None:
     first = write_sqlite(tmp_path / "1.sqlite", visit(1, "a.com", *TIMEOUT, dtg="1"))
-    write_sqlite(tmp_path / "2" / "crawl.sqlite", visit(2, "a.com", *OK, dtg="2"))
+    write_sqlite(
+        tmp_path / "2" / "crawl.sqlite", visit(2, "a.com", *OK, requests=2, dtg="2")
+    )
     (tmp_path / "killed-at-start.sqlite").touch()
     with pytest.warns(UserWarning, match="has no site_visits table"):
         crawl = load(tmp_path, jobs=2)
     assert final_visits(crawl).visit_id.to_dict() == {"a.com": 2}
+    # The first file has no responses.
+    responses = read_table(crawl, "http_responses", ["response_status"])
+    assert responses.response_status.dtype == "int64"
+    assert crawl.visits.http_status.dtype == "float64"
 
     shutil.copy(first, tmp_path / "merged.sqlite")
     with pytest.warns(UserWarning), pytest.raises(ValueError, match="merged copy"):
