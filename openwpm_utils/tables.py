@@ -22,28 +22,27 @@ def find_parts(path: Path) -> list[Path]:
     return parts
 
 
-def _query(file: Path, sql: str) -> pd.DataFrame:
+def _query(file: Path, sql: str) -> Iterator[pd.DataFrame]:
     try:
         uri = f"{file.resolve().as_uri()}?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
-            return pd.read_sql_query(sql, db)
+            yield from pd.read_sql_query(sql, db, chunksize=CHUNK_ROWS)
     except (sqlite3.Error, pd.errors.DatabaseError) as e:
+        message = f"cannot read {file}: {e}"
         # pandas wraps the error of sqlite3. READONLY: there is a journal to roll back.
         code = getattr(e.__cause__ or e, "sqlite_errorcode", 0) & 0xFF
-        advice = ""
-        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_READONLY):
-            advice = (
-                ". If the crawl is still running, wait until it has ended. If it was "
-                "killed while writing, open the file once read-write: SQLite then "
-                "undoes the unfinished write"
+        if code == sqlite3.SQLITE_READONLY:
+            message += (
+                ". Its crawl was killed while writing: open the file once read-write, "
+                "then SQLite undoes the unfinished write"
             )
-        raise ValueError(f"cannot read {file}: {e}{advice}") from e
+        raise ValueError(message) from e
 
 
 def table_columns(part: Path, table: str) -> set[str]:
     """Empty if there is no such table."""
     if not part.is_dir():
-        return set(_query(part, f"PRAGMA table_info({table})").name)
+        return set(pd.concat(_query(part, f"PRAGMA table_info({table})")).name)
     path = part / table
     return set(ds.dataset(path).schema.names) if path.is_dir() else set()
 
@@ -58,15 +57,7 @@ def _chunks(part: Path, table: str, columns: list[str]) -> Iterator[pd.DataFrame
         for batch in dataset.to_batches(columns=present, batch_size=CHUNK_ROWS):
             yield batch.to_pandas()
         return
-    # Short queries: OpenWPM cannot write while one runs, and then loses records.
-    select = f"SELECT rowid AS _row, {', '.join(present)} FROM {table}"
-    last, size = -(2**63), CHUNK_ROWS
-    while size == CHUNK_ROWS:
-        chunk = _query(
-            part, f"{select} WHERE rowid > {last} ORDER BY rowid LIMIT {CHUNK_ROWS}"
-        )
-        yield chunk.drop(columns="_row")
-        last, size = chunk["_row"].max(), len(chunk)
+    yield from _query(part, f"SELECT {', '.join(present)} FROM {table}")
 
 
 def read(

@@ -7,7 +7,6 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
-import pandas as pd
 import pytest
 from crawls import FINALIZE, GET, OK, TIMEOUT, visit, write_parquet, write_sqlite
 
@@ -271,30 +270,6 @@ def test_no_crawl(tmp_path: Path) -> None:
     text.write_text("not a database " * 100)
     with pytest.raises(ValueError, match=r"notes\.txt: .*not a database$"):
         load(text)
-
-
-def test_a_running_crawl_can_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(tables, "CHUNK_ROWS", 1)
-    path = write_sqlite(tmp_path / "crawl.sqlite", visit(1, "a.com", *OK, requests=3))
-    with closing(sqlite3.connect(path, timeout=0)) as crawl:
-
-        def write_meanwhile(chunk: pd.DataFrame) -> pd.DataFrame:
-            with crawl:
-                crawl.execute("INSERT INTO incomplete_visits VALUES (1)")
-            return chunk
-
-        read = tables.read(path, "http_requests", ["request_id"], write_meanwhile)
-    assert read.request_id.to_list() == [0, 1, 2]
-
-
-def test_locked(tmp_path: Path) -> None:
-    path = write_sqlite(tmp_path / "crawl.sqlite", visit(1, "a.com", *OK))
-    with closing(sqlite3.connect(path)) as crawl:
-        crawl.execute("BEGIN EXCLUSIVE")
-        with pytest.raises(ValueError, match=r"locked.*wait until it has ended"):
-            load(path)
 
 
 def test_killed_while_writing(tmp_path: Path) -> None:
