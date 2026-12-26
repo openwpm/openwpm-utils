@@ -252,14 +252,16 @@ def test_several_files(tmp_path: Path) -> None:
 
 
 def test_file_without_visits(tmp_path: Path) -> None:
-    lost = {"http_requests": [{"visit_id": -1}] * 3}
+    no_visit = {"visit_id": -1}
+    lost = {"http_requests": [no_visit] * 3, "storage_changes": [no_visit]}
     write_sqlite(tmp_path / "1.sqlite", lost)
     with pytest.raises(ValueError, match="no visits"):
         load(tmp_path)
 
-    write_sqlite(tmp_path / "2.sqlite", visit(1, "a.com", *OK, requests=2))
-    table = quality.coverage(load(tmp_path))
-    assert [*table.loc["http_requests", ["rows", "rows of no visit"]]] == [2, 3]
+    write_parquet(tmp_path / "2", visit(1, "a.com", *OK, requests=2))
+    table = quality.coverage(load(tmp_path))[["rows", "rows of no visit"]]
+    assert [*table.loc["http_requests"]] == [2, 3]
+    assert [*table.loc["storage_changes"]] == [0, 1]
 
 
 def test_no_crawl(tmp_path: Path) -> None:

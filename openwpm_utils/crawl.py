@@ -162,7 +162,7 @@ def load(
     if not set(COOKIE_TABLES) & set(visits):
         # Parquet without any storage record. Missing, it would not be compared.
         visits[COOKIE_TABLES[0]] = 0
-        outside[COOKIE_TABLES[0]] = 0
+        outside[COOKIE_TABLES[0]] = outside.get(COOKIE_TABLES[0], 0)
     recorded = [name for name in RECORDED if name in visits]
     visits[recorded] = visits[recorded].fillna(0).astype(int)
     if visits.index.has_duplicates:
