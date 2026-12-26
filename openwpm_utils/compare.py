@@ -42,8 +42,10 @@ def match_symbols(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
 
 def count_found_in(matched: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     """Rows of match_symbols() per ``by`` and found_in."""
-    counts = matched.groupby([*by, "found_in"], observed=False).size()
-    return counts.unstack("found_in", fill_value=0)[["both", "A only", "B only"]]
+    counts = matched.astype({"found_in": "str"}).groupby([*by, "found_in"]).size()
+    return counts.unstack("found_in", fill_value=0).reindex(
+        columns=["both", "A only", "B only"], fill_value=0
+    )
 
 
 def outcome_changes(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:

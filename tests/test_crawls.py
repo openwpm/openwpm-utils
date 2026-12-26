@@ -9,6 +9,8 @@ from crawls import (
     CRAWL_A,
     CRAWL_A_AGAIN,
     CRAWL_B,
+    FINALIZE,
+    GET,
     OK,
     Records,
     merge,
@@ -73,10 +75,19 @@ def test_doubtful_visits(tmp_path: Path, write: Write) -> None:
         silent,
         visit(4, "twice.com", *OK),
         visit(5, "twice.com", *OK),
+        visit(6, "slowend.com", (GET, "ok"), (FINALIZE, "timeout")),
+        {"incomplete_visits": [{"visit_id": 6}]},
     )
     crawl = load(write(tmp_path, [records]))
 
-    assert crawl.visits.outcome.to_list() == ["error", "incomplete", "ok", "ok", "ok"]
+    assert crawl.visits.outcome.to_list() == [
+        "error",
+        "incomplete",
+        "ok",
+        "ok",
+        "ok",
+        "timeout",
+    ]
     checks = quality.checks(crawl)
     assert checks["sites ok more than once"] == 1
     assert checks["sites ok with requests but no responses"] == 1
@@ -91,6 +102,8 @@ def test_read_table(tmp_path: Path, write: Write) -> None:
         "https://a.com": 3,
         "https://b.com": 1,
     }
+    with_id = read_table(crawl, "http_requests", ["visit_id", "url"])
+    assert with_id.equals(requests)
     blocked = read_table(crawl, "http_requests", ["url"], keep=["blocked"])
     assert blocked.visit_id.to_list() == [13, 13]
 
@@ -144,6 +157,20 @@ def test_symbols(tmp_path: Path, write: Write) -> None:
         ("z", "get"): {"both": 0, "A only": 0, "B only": 1, "net": 1},
     }
     assert matched.calls_a.sum() == 5
+
+
+def test_symbol_table_lists_only_what_occurred() -> None:
+    def calls(*symbols: tuple[str, str]) -> pd.DataFrame:
+        rows = [(1, "https://a.com", *symbol, 1) for symbol in symbols]
+        columns = ["visit_id", "site_url", "symbol", "operation", "calls"]
+        return pd.DataFrame(rows, columns=columns)
+
+    a, b = calls(("x", "get"), ("y", "call")), calls(("x", "get"))
+    table = compare.symbol_table(compare.match_symbols(a, b))
+    assert table.to_dict("index") == {
+        ("x", "get"): {"both": 1, "A only": 0, "B only": 0, "net": 0},
+        ("y", "call"): {"both": 0, "A only": 1, "B only": 0, "net": -1},
+    }
 
 
 def test_noise_floor(tmp_path: Path, write: Write) -> None:

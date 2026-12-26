@@ -21,7 +21,9 @@ _SUFFIXES = TLDExtract(
     cache_dir=None, suffix_list_urls=(), include_psl_private_domains=True
 )
 # The function name is empty for top-level code; the URL can contain an @ as well.
-_FRAME = re.compile(r"^.*?@([a-z][a-z0-9.+-]*:.*?)(?: line \d+ > .*)?(?::\d+)*$", re.I)
+_FRAME = re.compile(
+    r"^.*?@([a-z][a-z0-9.+-]*:.*?)(?: line \d+ > .*)?(?::\d+:\d+)?$", re.I
+)
 
 
 @cache

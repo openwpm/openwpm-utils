@@ -40,6 +40,7 @@ def test_script_urls() -> None:
             "anonymous@https://w3.org/a.js line 5 > eval:1:2",
             "async*run@http://[::1]:8000/b.js:3:4",
             "@https://site.com:7:8",
+            "get@https://cdn.net/bundle:123:10:5",
         ]
     )
     assert script_urls(stack) == [
@@ -47,6 +48,7 @@ def test_script_urls() -> None:
         "https://w3.org/a.js",
         "http://[::1]:8000/b.js",
         "https://site.com",
+        "https://cdn.net/bundle:123",
     ]
     assert script_urls("") == script_urls(None) == []
 
