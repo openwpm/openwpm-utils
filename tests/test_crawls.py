@@ -77,6 +77,12 @@ def test_final_visit_without_dates(tmp_path: Path) -> None:
     with pytest.warns(UserWarning, match="cannot tell which visit was the first"):
         assert final_visits(load(path)).visit_id["b.com"] == 3
 
+    dated = visit(1, "a.com", *TIMEOUT, dtg="1")
+    write_sqlite(tmp_path / "mixed" / "1.sqlite", dated)
+    write_parquet(tmp_path / "mixed" / "2", retried[0])
+    with pytest.warns(UserWarning, match="cannot tell which visit was the first"):
+        load(tmp_path / "mixed")
+
 
 def _receiver_name(symbol: str, receiver: str | None) -> str:
     return (receiver or "?") + "." + symbol

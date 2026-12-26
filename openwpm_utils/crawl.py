@@ -197,10 +197,10 @@ def load(
     visits[recorded] = visits[recorded].fillna(0).astype(int)
     if visits.index.has_duplicates:
         raise ValueError(f"visits occur twice in {path}: is there a merged copy?")
-    undated = visits[visits.dtg.isna() & visits.retry_number.notna()]
-    if undated.duplicated(["site_url", "retry_number"]).any():
+    repeated = visits[visits.duplicated(["site_url", "retry_number"], keep=False)]
+    if (repeated.dtg.isna() & repeated.retry_number.notna()).any():
         warnings.warn(
-            f"{path} has no dates and sites that were crawled several times: "
+            f"{path} has sites that were crawled several times, but not all dates: "
             "final_visits cannot tell which visit was the first",
             stacklevel=2,
         )
