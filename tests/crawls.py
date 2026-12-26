@@ -45,7 +45,7 @@ def visit(
     symbols: str = "",
     status: int = 200,
     error: str | None = None,
-    retry: int = 0,
+    retry: int | None = 0,
     dtg: str | None = None,
 ) -> Records:
     """Its first request is the page, the others are third-party. A letter per call."""

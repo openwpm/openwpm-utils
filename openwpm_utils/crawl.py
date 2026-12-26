@@ -95,6 +95,8 @@ def _load_part(part: Path, rename_symbol: RenameSymbol | None) -> Crawl | None:
             name = version.decode() if isinstance(version, bytes) else version
             message += f". Recorded version: {name}"
         raise ValueError(message)
+    # NULL unless the crawl script sets it. Below, NaN means a visit without commands.
+    history["retry_number"] = pd.to_numeric(history.retry_number).fillna(0)
     listed = read(part, "incomplete_visits", ["visit_id"]).visit_id
     last_command = history.drop_duplicates("visit_id", keep="last")
     visits = visits.join(last_command.set_index("visit_id")[["retry_number", "dtg"]])

@@ -72,10 +72,12 @@ def test_final_visit_without_dates(tmp_path: Path) -> None:
     path = write_parquet(tmp_path, *retried)
     assert final_visits(load(path)).visit_id.to_dict() == {"a.com": 8}
 
-    for visit_id in (7, 3, 5):
-        write_parquet(path, visit(visit_id, "b.com", *OK))
-    with pytest.warns(UserWarning, match="cannot tell which visit was the first"):
-        assert final_visits(load(path)).visit_id["b.com"] == 3
+    for retry in (0, None):  # None: the crawl script did not set it
+        path = tmp_path / f"rounds-{retry}"
+        for visit_id in (7, 3, 5):
+            write_parquet(path, visit(visit_id, "b.com", *OK, retry=retry))
+        with pytest.warns(UserWarning, match="cannot tell which visit was the first"):
+            assert final_visits(load(path)).visit_id["b.com"] == 3
 
     dated = visit(1, "a.com", *TIMEOUT, dtg="1")
     write_sqlite(tmp_path / "mixed" / "1.sqlite", dated)
