@@ -1,6 +1,5 @@
 """Load a whole crawl: what became of each visit and what it recorded."""
 
-import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -78,26 +77,9 @@ def outcomes(
     return status.reindex(visit_ids).fillna(pd.Series(default, index=visit_ids))
 
 
-def _check_version(part: Path) -> bool:
-    """Refuse a crawl from before v0.14. False if its version cannot be read."""
-    recorded = read(part, "task", ["openwpm_version"]).openwpm_version.unique()
-    known = len(recorded) > 0
-    for value in recorded:
-        # Until v0.13 the output of `git describe` was stored as bytes.
-        version = value.decode() if isinstance(value, bytes) else str(value)
-        release = re.match(r"v?(\d+)\.(\d+)", version)
-        if not release:
-            known = False
-        elif (int(release[1]), int(release[2])) < (0, 14):
-            raise ValueError(
-                f"{part} was recorded by OpenWPM {version}, according to its task "
-                "table. The oldest supported version is v0.14"
-            )
-    return known
-
-
 def _load_part(part: Path, rename_symbol: RenameSymbol | None) -> Crawl | None:
-    if not table_columns(part, "site_visits"):
+    columns = table_columns(part, "site_visits")
+    if not columns:
         return None
     visits = read(part, "site_visits", ["visit_id", "site_url"]).set_index("visit_id")
     history = read(
@@ -105,6 +87,14 @@ def _load_part(part: Path, rename_symbol: RenameSymbol | None) -> Crawl | None:
         "crawl_history",
         ["visit_id", "command", "command_status", "error", "retry_number", "dtg"],
     )
+    # Until v0.11 browser_id was called crawl_id, until v0.13 a command was its class.
+    commands = history.command.astype("str")
+    if "crawl_id" in columns or commands.str.startswith("<class ").any():
+        message = f"{part} is from OpenWPM before v0.14, which is not supported"
+        for version in read(part, "task", ["openwpm_version"]).openwpm_version.unique():
+            name = version.decode() if isinstance(version, bytes) else version
+            message += f". Recorded version: {name}"
+        raise ValueError(message)
     listed = read(part, "incomplete_visits", ["visit_id"]).visit_id
     last_command = history.drop_duplicates("visit_id", keep="last")
     visits = visits.join(last_command.set_index("visit_id")[["retry_number", "dtg"]])
@@ -156,18 +146,6 @@ def load(
     function of a module.
     """
     parts = find_parts(Path(path))
-    unknown = [
-        part
-        for part in parts
-        if table_columns(part, "site_visits") and not _check_version(part)
-    ]
-    if unknown:
-        warnings.warn(
-            f"{len(unknown)} of {len(parts)} parts do not say which release of OpenWPM "
-            f"recorded them, e.g. {unknown[0]}. Results are wrong if it is older than "
-            "v0.14",
-            stacklevel=2,
-        )
     load_part = partial(_load_part, rename_symbol=rename_symbol)
     if min(jobs, len(parts)) == 1:
         loaded = [load_part(part) for part in parts]
@@ -197,6 +175,9 @@ def load(
     visits[recorded] = visits[recorded].fillna(0).astype(int)
     if visits.index.has_duplicates:
         raise ValueError(f"visits occur twice in {path}: is there a merged copy?")
+    # Dates order the attempts at a site only if all of them have one.
+    undated = visits.dtg.isna() & visits.retry_number.notna()
+    visits["dtg"] = visits.dtg.mask(undated.groupby(visits.site_url).transform("any"))
     repeated = visits[visits.duplicated(["site_url", "retry_number"], keep=False)]
     if (repeated.dtg.isna() & repeated.retry_number.notna()).any():
         warnings.warn(

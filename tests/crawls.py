@@ -81,16 +81,12 @@ def merge(*parts: Records) -> Records:
     return {t: [row for part in parts for row in part.get(t, [])] for t in tables}
 
 
-def task(version: str | bytes) -> Records:
-    return {"task": [{"openwpm_version": version}]}
-
-
-def write_sqlite(path: Path, *visits: Records, version: str | bytes = "0.39.0") -> Path:
+def write_sqlite(path: Path, *visits: Records) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db, db:
         for table, columns in SCHEMA.items():
             db.execute(f"CREATE TABLE {table} ({', '.join(columns.split())})")
-        for table, rows in merge(task(version), *visits).items():
+        for table, rows in merge(*visits).items():
             for row in rows:
                 marks = ", ".join("?" * len(row))
                 insert = f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})"
@@ -99,7 +95,7 @@ def write_sqlite(path: Path, *visits: Records, version: str | bytes = "0.39.0") 
 
 
 def write_parquet(path: Path, *visits: Records) -> Path:
-    for table, rows in merge(task("0.39.0"), *visits).items():
+    for table, rows in merge(*visits).items():
         if rows:  # OpenWPM writes no directory for an empty table
             columns = [c for c in SCHEMA[table].split() if c != "dtg"]
             schema = pa.schema(

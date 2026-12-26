@@ -83,6 +83,10 @@ def test_final_visit_without_dates(tmp_path: Path) -> None:
     with pytest.warns(UserWarning, match="cannot tell which visit was the first"):
         load(tmp_path / "mixed")
 
+    write_sqlite(tmp_path / "retried" / "1.sqlite", dated)
+    write_parquet(tmp_path / "retried" / "2", retried[1])
+    assert final_visits(load(tmp_path / "retried")).visit_id["a.com"] == 8
+
 
 def _receiver_name(symbol: str, receiver: str | None) -> str:
     return (receiver or "?") + "." + symbol
@@ -246,30 +250,29 @@ def test_older_crawls(tmp_path: Path) -> None:
     assert mixed.javascript_cookies.to_dict() == {1: 3, 2: 0}
 
 
-def test_versions(tmp_path: Path) -> None:
-    def write(i: int, version: str | bytes) -> Path:
-        records = visit(i, f"{i}.com", *OK)
-        return write_sqlite(tmp_path / f"{i}.sqlite", records, version=version)
+def test_crawls_before_v0_14(tmp_path: Path) -> None:
+    def write(version: str | bytes, *commands: tuple[str, str]) -> Path:
+        path = tmp_path / f"{len(list(tmp_path.iterdir()))}.sqlite"
+        task = [{"openwpm_version": version}]
+        return write_sqlite(path, visit(1, "a.com", *commands), {"task": task})
 
-    write(1, "0.39.0")
-    write(2, "v0.39.0-12-gabc1234")
-    write(3, "v0.14.0")
-    write(4, "v1.0.0")
-    assert len(load(tmp_path).visits) == 4
+    # The recorded version can be that of another repository, or only a commit.
+    for version in ("v0.3.0", "0123456"):
+        assert load(write(version, *OK)).visits.outcome.to_list() == ["ok"]
 
-    write(5, b"0123456")
-    write(6, "@openwpm/webext-instrumentation@0.2.0")  # older crawls recorded this tag
-    shutil.rmtree(write_parquet(tmp_path / "7", visit(7, "7.com", *OK)) / "task")
-    with pytest.warns(UserWarning, match="3 of 7 parts do not say") as warned:
-        assert len(load(tmp_path, jobs=2).visits) == 7
-    assert len(warned) == 1
+    old = [(f"<class 'openwpm.Commands.Types.{name}'>", "ok") for name, _ in OK]
+    for recorded in (b"0123456", "v2.0"):
+        name = recorded.decode() if isinstance(recorded, bytes) else recorded
+        with pytest.raises(ValueError, match=rf"before v0\.14, .* version: {name}$"):
+            load(write(recorded, *old))
+    with pytest.raises(ValueError, match=r"before v0\.14, which is not supported$"):
+        load(write_parquet(tmp_path / "parquet", visit(1, "a.com", *old)))
 
-    with pytest.raises(ValueError, match=r"8\.sqlite .* 0\.9\.0, .* is v0\.14$"):
-        load(write(8, "0.9.0"))
-    with pytest.raises(ValueError, match=r"9\.sqlite .* v0\.13\.0-13-ge338bb2, "):
-        load(write(9, b"v0.13.0-13-ge338bb2"))
-    with pytest.raises(ValueError, match="oldest supported"):
-        load(tmp_path)
+    path = write("v0.11.0")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("ALTER TABLE site_visits ADD crawl_id")
+    with pytest.raises(ValueError, match=r"before v0\.14"):
+        load(path)
 
 
 def test_several_files(tmp_path: Path) -> None:
