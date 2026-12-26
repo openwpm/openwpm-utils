@@ -33,8 +33,8 @@ def site_mean(values: pd.Series, weights: pd.Series | None = None) -> Estimate:
     """
     if values.isna().any():
         raise ValueError(f"{values.isna().sum()} of {len(values)} sites have no value")
-    if weights is not None and not weights.index.equals(values.index):
-        raise ValueError("values and weights need the same sites in the same order")
+    if weights is not None and not weights.dropna().index.equals(values.index):
+        raise ValueError("weights needs a value for the same sites in the same order")
     if values.index.has_duplicates:
         raise ValueError("values has several entries for a site")
     x = values.to_numpy(float)

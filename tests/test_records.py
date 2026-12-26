@@ -55,7 +55,9 @@ def test_site_mean_with_weights() -> None:
     # 1 of 10 rows on 19 sites, all of the 810 rows on one: it is in 64 % of resamples.
     shares = site_mean(pd.Series([1] * 19 + [810]), pd.Series([10] * 19 + [810]))
     assert shares == pytest.approx((829 / 1000, 0.1, 0.9412), abs=1e-4)
-    with pytest.raises(ValueError, match="need the same sites"):
+    with pytest.raises(ValueError, match="needs a value for the same sites"):
         site_mean(pd.Series([1] * 20), pd.Series([10] * 20)[::-1])
+    with pytest.raises(ValueError, match="needs a value for the same sites"):
+        site_mean(pd.Series([1, 2]), pd.Series([10, np.nan]))
     no_rows = pd.Series([0] * 20)
     assert site_mean(no_rows, no_rows) == pytest.approx((np.nan,) * 3, nan_ok=True)

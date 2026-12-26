@@ -43,7 +43,7 @@ class Comparison:
         if any(x.visits.index.isin(y.visits.index).any() for x, y in floors):
             raise ValueError("a floor needs two crawls, not the same one twice")
         crawls = [a, b, *(crawl for floor in floors for crawl in floor)]
-        if len({crawl.rename_symbol for crawl in crawls}) > 1:
+        if any(crawl.rename_symbol != a.rename_symbol for crawl in crawls):
             raise ValueError("load all crawls with the same rename_symbol")
         finals = [final_visits(crawl) for crawl in crawls]
         common = reduce(pd.Index.intersection, [final.index for final in finals])
