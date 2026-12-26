@@ -1,4 +1,4 @@
-"""Small crawls with known results, written the way OpenWPM stores them."""
+"""Write small crawls the way OpenWPM stores them."""
 
 import sqlite3
 from contextlib import closing
@@ -10,52 +10,28 @@ import pyarrow.parquet as pq
 
 Records = dict[str, list[dict[str, Any]]]
 
-INT, STR = pa.int64(), pa.string()
-# The columns of OpenWPM's schema that the package reads.
+# The columns of OpenWPM's schema that the package reads. Only SQLite has dtg.
 SCHEMA = {
-    "site_visits": {"visit_id": INT, "site_url": STR},
-    "crawl_history": {
-        "visit_id": INT,
-        "command": STR,
-        "command_status": STR,
-        "error": STR,
-        "retry_number": INT,
-    },
-    "incomplete_visits": {"visit_id": INT},
-    "http_requests": {
-        "visit_id": INT,
-        "request_id": INT,
-        "url": STR,
-        "top_level_url": STR,
-        "resource_type": STR,
-    },
-    "http_responses": {
-        "visit_id": INT,
-        "request_id": INT,
-        "response_status": INT,
-        "event_ordinal": INT,
-    },
-    "http_redirects": {"visit_id": INT},
-    "dns_responses": {"visit_id": INT},
-    "navigations": {"visit_id": INT},
-    "javascript": {
-        "visit_id": INT,
-        "symbol": STR,
-        "operation": STR,
-        "receiver": STR,
-    },
-    "storage_changes": {
-        "visit_id": INT,
-        "storage_type": STR,
-        "operation": STR,
-        "host": STR,
-        "key": STR,
-        "path": STR,
-    },
+    "site_visits": "visit_id site_url",
+    "crawl_history": "visit_id command command_status error retry_number dtg",
+    "incomplete_visits": "visit_id",
+    "http_requests": "visit_id request_id url top_level_url resource_type",
+    "http_responses": "visit_id request_id response_status event_ordinal",
+    "http_redirects": "visit_id",
+    "dns_responses": "visit_id",
+    "navigations": "visit_id",
+    "javascript": "visit_id symbol operation receiver",
+    "storage_changes": "visit_id storage_type host key path",
+}
+INTEGERS = {
+    "visit_id",
+    "retry_number",
+    "request_id",
+    "response_status",
+    "event_ordinal",
 }
 
 GET, FINALIZE = "GetCommand", "FinalizeCommand"
-CSP = "InstrumentBlockedError: ('JS instrumentation failed for ...', ...)"
 OK = ((GET, "ok"), (FINALIZE, "ok"))
 TIMEOUT = ((GET, "timeout"),)
 
@@ -65,25 +41,21 @@ def visit(
     site: str,
     *commands: tuple[str, str | None],
     requests: int = 0,
-    symbols: tuple[str, ...] = (),
+    symbols: str = "",
     status: int = 200,
     error: str | None = None,
-    retry: int = 0,
+    retry: int | None = 0,
+    dtg: str | None = None,
 ) -> Records:
-    """A visit whose first request is the page and whose others are third-party."""
+    """Its first request is the page, the others are third-party. A letter per call."""
     page = f"https://www.{site}/"
     urls = [page, *(f"https://cdn{i}.tracker.co.uk/x" for i in range(1, requests))]
     ids = {"visit_id": visit_id}
+    ran = {**ids, "error": error, "retry_number": retry, "dtg": dtg}
     return {
-        "site_visits": [{**ids, "site_url": f"https://{site}"}],
+        "site_visits": [{**ids, "site_url": site}],
         "crawl_history": [
-            {
-                **ids,
-                "command": command,
-                "command_status": outcome,
-                "error": error,
-                "retry_number": retry,
-            }
+            {**ran, "command": command, "command_status": outcome}
             for command, outcome in commands
         ],
         "http_requests": [
@@ -97,9 +69,8 @@ def visit(
             for i, url in enumerate(urls[:requests])
         ],
         "http_responses": [
-            {**ids, "request_id": 0, "response_status": s, "event_ordinal": i}
-            for i, s in enumerate([301, status] if requests else [])
-        ],
+            {**ids, "request_id": 0, "response_status": status, "event_ordinal": 0}
+        ][:requests],
         "javascript": [{**ids, "symbol": s, "operation": "get"} for s in symbols],
     }
 
@@ -109,92 +80,25 @@ def merge(*parts: Records) -> Records:
     return {t: [row for part in parts for row in part.get(t, [])] for t in tables}
 
 
-def cookie(visit_id: int, name: str, operation: str = "set") -> dict[str, Any]:
-    return {
-        "visit_id": visit_id,
-        "storage_type": "cookie",
-        "operation": operation,
-        "host": "a.com",
-        "key": name,
-        "path": "/",
-    }
-
-
-# The retry of b.com ran in another process than its first attempt.
-CRAWL_A = [
-    merge(
-        visit(11, "a.com", *OK, requests=3, symbols=("x", "x", "y")),
-        visit(12, "b.com", *TIMEOUT, requests=5, symbols=("x", "z")),
-        visit(13, "blocked.com", (GET, "error"), requests=2, error=CSP),
-        visit(14, "listed.com", *OK, requests=2),
-        {
-            "incomplete_visits": [{"visit_id": 12}, {"visit_id": 14}],
-            "http_requests": [
-                {"visit_id": -1, "request_id": 9, "url": "https://a.com"}
-            ],
-            "storage_changes": [
-                cookie(11, "id"),
-                cookie(11, "id", "remove"),
-                cookie(11, "lang"),
-                {**cookie(11, "key"), "storage_type": "local"},
-            ],
-        },
-    ),
-    merge(
-        visit(21, "b.com", *OK, requests=1, symbols=("x",), status=403, retry=1),
-        visit(22, "onlya.com", *OK, requests=7, symbols=("y",)),
-        visit(23, "dead.com", (GET, "neterror"), error="dnsNotFound"),
-        visit(24, "dead.com", (GET, "neterror"), error="dnsNotFound", retry=1),
-    ),
-]
-CRAWL_B = [
-    merge(
-        visit(31, "a.com", *OK, requests=7, symbols=("x", "z")),
-        visit(32, "b.com", *OK, requests=1, symbols=("x",)),
-        visit(33, "blocked.com", (GET, "error"), requests=2, error=CSP),
-        visit(34, "listed.com", (GET, "ok")),
-        visit(35, "onlya.com", *TIMEOUT, requests=4, symbols=("y",)),
-        visit(36, "dead.com", (GET, "neterror"), error="dnsNotFound"),
-    )
-]
-# CRAWL_A once more: a.com made 1 request instead of 3 and did not touch y.
-CRAWL_A_AGAIN = [
-    merge(
-        visit(41, "a.com", *OK, requests=1, symbols=("x",)),
-        visit(42, "b.com", *OK, requests=1, symbols=("x",)),
-        visit(43, "blocked.com", (GET, "error"), requests=2, error=CSP),
-        visit(44, "listed.com", (GET, "ok")),
-        visit(45, "onlya.com", *OK, requests=7, symbols=("y",)),
-        visit(46, "dead.com", (GET, "neterror"), error="dnsNotFound"),
-    )
-]
-
-
-def write_sqlite(path: Path, shards: list[Records]) -> Path:
-    for i, records in enumerate(shards):
-        shard = path / str(i) / "crawl-data.sqlite"
-        shard.parent.mkdir(parents=True)
-        with closing(sqlite3.connect(shard)) as db, db:
-            for table, columns in SCHEMA.items():
-                # Only SQLite has dtg.
-                extra = ["dtg"] if table == "crawl_history" else []
-                db.execute(f"CREATE TABLE {table} ({', '.join([*columns, *extra])})")
-            for table, rows in records.items():
-                for row in rows:
-                    marks = ", ".join("?" * len(row))
-                    db.execute(
-                        f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})",
-                        list(row.values()),
-                    )
+def write_sqlite(path: Path, *visits: Records) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        for table, columns in SCHEMA.items():
+            db.execute(f"CREATE TABLE {table} ({', '.join(columns.split())})")
+        for table, rows in merge(*visits).items():
+            for row in rows:
+                marks = ", ".join("?" * len(row))
+                insert = f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})"
+                db.execute(insert, list(row.values()))
     return path
 
 
-def write_parquet(path: Path, shards: list[Records]) -> Path:
-    for records in shards:
-        for table, rows in records.items():
-            if rows:  # OpenWPM writes no directory for an empty table
-                schema = pa.schema(list(SCHEMA[table].items()))
-                pq.write_to_dataset(
-                    pa.Table.from_pylist(rows, schema=schema), path / table
-                )
+def write_parquet(path: Path, *visits: Records) -> Path:
+    for table, rows in merge(*visits).items():
+        if rows:  # OpenWPM writes no directory for an empty table
+            columns = [c for c in SCHEMA[table].split() if c != "dtg"]
+            schema = pa.schema(
+                [(c, pa.int64() if c in INTEGERS else pa.string()) for c in columns]
+            )
+            pq.write_to_dataset(pa.Table.from_pylist(rows, schema=schema), path / table)
     return path

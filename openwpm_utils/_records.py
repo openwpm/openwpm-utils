@@ -1,6 +1,5 @@
-"""What the records of a visit say: parties, cookies, symbols, headers, stacks."""
+"""What the records of a visit say: parties, cookies, symbols, stacks."""
 
-import json
 import re
 from collections.abc import Callable
 from functools import cache
@@ -9,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 from tldextract import TLDExtract
 
-from openwpm_utils.tables import read
+from openwpm_utils._tables import read
 
 SYMBOL = ["symbol", "operation"]
 
@@ -95,30 +94,24 @@ def symbol_calls(part: Path, rename: RenameSymbol | None = None) -> pd.DataFrame
         ["visit_id", *SYMBOL, "receiver"],
         lambda c: c.value_counts(dropna=False).reset_index(name="calls"),
     )
-    if rename:
+    if rename and len(calls):
         names = calls[["symbol", "receiver"]].drop_duplicates()
         names["renamed"] = [
             rename(symbol, receiver if isinstance(receiver, str) else None)
+            if isinstance(symbol, str)
+            else symbol
             for symbol, receiver in zip(names.symbol, names.receiver, strict=True)
         ]
         calls = calls.merge(names, on=["symbol", "receiver"])
         calls["symbol"] = calls.renamed
-    return calls.groupby(["visit_id", *SYMBOL]).calls.sum().reset_index()
-
-
-def header_values(headers: str | None, name: str) -> list[str]:
-    """Values of a header in the ``headers`` column of http_requests or http_responses.
-
-    A header can occur several times, Set-Cookie often does.
-    """
-    pairs = json.loads(headers) if headers else []
-    return [value for key, value in pairs if key.lower() == name.lower()]
+    return calls.groupby(["visit_id", *SYMBOL], dropna=False).calls.sum().reset_index()
 
 
 def script_urls(call_stack: str | None) -> list[str]:
-    """Distinct script URLs in the ``call_stack`` column of javascript.
+    """The script URL of each frame in the ``call_stack`` column of javascript.
 
     Innermost first: ``[0]`` made the call and ``[-1]`` started it.
     """
-    frames = (_FRAME.match(line) for line in (call_stack or "").split("\n"))
-    return list(dict.fromkeys(frame[1] for frame in frames if frame))
+    # str: a NULL in a column can be NaN.
+    frames = (_FRAME.match(line) for line in str(call_stack).split("\n"))
+    return [frame[1] for frame in frames if frame]

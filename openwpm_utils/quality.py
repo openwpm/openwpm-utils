@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from openwpm_utils.crawl import COOKIE_TABLES, OUTCOMES, TABLES, Crawl, final_visits
+from openwpm_utils._crawl import COOKIE_TABLES, OUTCOMES, TABLES, Crawl, final_visits
 
 
 def outcome_table(crawl: Crawl) -> pd.DataFrame:
@@ -50,6 +50,6 @@ def coverage(crawl: Crawl) -> pd.DataFrame:
             "sites with rows": (ok > 0).sum(),
             "share of ok sites": (ok > 0).mean(),
             "median rows per site": ok.median(),
-            "rows with visit_id -1": crawl.outside_visits,
+            "rows of no visit": crawl.outside_visits,
         }
     ).loc[ok.columns]
