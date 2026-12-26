@@ -66,7 +66,7 @@ def outcomes(history: pd.DataFrame, incomplete: pd.Series) -> pd.Series:
     """
     finalize = history.command == "FinalizeCommand"
     succeeded = history.command_status == "ok"
-    failed = history[~finalize & ~succeeded].drop_duplicates("visit_id")
+    failed = history[~succeeded].drop_duplicates("visit_id")
     blocked = failed.error.astype("str").str.contains(
         "InstrumentBlockedError|blocked by CSP"
     )
@@ -204,7 +204,7 @@ def read_table(
         return chunk.assign(site_url=site_url).dropna(subset=["site_url"])
 
     rows = [
-        read(part, table, ["visit_id", *columns], of_these_visits)
+        read(part, table, list(dict.fromkeys(["visit_id", *columns])), of_these_visits)
         for part in crawl.parts
     ]
     return pd.concat(rows, ignore_index=True)
