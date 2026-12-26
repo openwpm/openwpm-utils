@@ -32,16 +32,12 @@ dependencies = [
     "tldextract>=5.3",
 ]
 
-[project.optional-dependencies]
-leveldb = ["plyvel>=1.5"]
-
 [project.urls]
 Homepage = "https://github.com/openwpm/openwpm-utils"
 Changelog = "https://github.com/openwpm/openwpm-utils/blob/master/CHANGELOG.md"
 
 [dependency-groups]
-# plyvel has no wheels for newer Pythons.
-test = ["pytest>=8", "plyvel>=1.5; python_version < '3.13'"]
+test = ["pytest>=8"]
 lint = ["ruff>=0.14", "mypy>=1.18", "pandas-stubs>=2.2", "pytest>=8"]
 
 [tool.uv]
@@ -65,5 +61,5 @@ strict = true
 files = ["openwpm_utils", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["plyvel", "pyarrow.*"]
+module = ["pyarrow.*"]
 ignore_missing_imports = true

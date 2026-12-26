@@ -1,6 +1,5 @@
-"""What the records of a visit say: parties, cookies, symbols, headers, stacks."""
+"""What the records of a visit say: parties, cookies, symbols, stacks."""
 
-import json
 import re
 from collections.abc import Callable
 from functools import cache
@@ -103,22 +102,13 @@ def symbol_calls(part: Path, rename: RenameSymbol | None = None) -> pd.DataFrame
         ]
         calls = calls.merge(names, on=["symbol", "receiver"])
         calls["symbol"] = calls.renamed
-    return calls.groupby(["visit_id", *SYMBOL]).calls.sum().reset_index()
-
-
-def header_values(headers: str | None, name: str) -> list[str]:
-    """Values of a header in the ``headers`` column of http_requests or http_responses.
-
-    A header can occur several times, Set-Cookie often does.
-    """
-    pairs = json.loads(headers) if headers else []
-    return [value for key, value in pairs if key.lower() == name.lower()]
+    return calls.groupby(["visit_id", *SYMBOL], dropna=False).calls.sum().reset_index()
 
 
 def script_urls(call_stack: str | None) -> list[str]:
-    """Distinct script URLs in the ``call_stack`` column of javascript.
+    """The script URL of each frame in the ``call_stack`` column of javascript.
 
     Innermost first: ``[0]`` made the call and ``[-1]`` started it.
     """
     frames = (_FRAME.match(line) for line in (call_stack or "").split("\n"))
-    return list(dict.fromkeys(frame[1] for frame in frames if frame))
+    return [frame[1] for frame in frames if frame]

@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.dataset as ds
 
-CHUNK_ROWS = 500_000
+CHUNK_ROWS = 100_000
 
 
 def find_parts(path: Path) -> list[Path]:
@@ -22,20 +22,46 @@ def find_parts(path: Path) -> list[Path]:
     return parts
 
 
+def _query(file: Path, sql: str) -> pd.DataFrame:
+    try:
+        uri = f"{file.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            return pd.read_sql_query(sql, db)
+    except (sqlite3.Error, pd.errors.DatabaseError) as e:
+        raise ValueError(
+            f"cannot read {file}: {e}. Wait until the crawl has ended. If it was "
+            "killed while writing, copy the file and its -journal, and open the copy "
+            "once read-write."
+        ) from e
+
+
+def table_columns(part: Path, table: str) -> set[str]:
+    """Empty if there is no such table."""
+    if not part.is_dir():
+        return set(_query(part, f"PRAGMA table_info({table})").name)
+    path = part / table
+    return set(ds.dataset(path).schema.names) if path.is_dir() else set()
+
+
 def _chunks(part: Path, table: str, columns: list[str]) -> Iterator[pd.DataFrame]:
-    if part.is_dir():
-        if (part / table).is_dir():
-            dataset = ds.dataset(part / table, format="parquet")
-            present = [c for c in columns if c in dataset.schema.names]
-            for batch in dataset.to_batches(columns=present, batch_size=CHUNK_ROWS):
-                yield batch.to_pandas()
+    existing = table_columns(part, table)
+    present = [c for c in columns if c in existing]
+    if not present:
         return
-    uri = f"{part.resolve().as_uri()}?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-        if present := [c for c in columns if c in existing]:
-            query = f"SELECT {', '.join(present)} FROM {table}"
-            yield from pd.read_sql_query(query, db, chunksize=CHUNK_ROWS)
+    if part.is_dir():
+        dataset = ds.dataset(part / table)
+        for batch in dataset.to_batches(columns=present, batch_size=CHUNK_ROWS):
+            yield batch.to_pandas()
+        return
+    # Short queries: OpenWPM cannot write while one runs, and then loses records.
+    select = f"SELECT rowid AS _row, {', '.join(present)} FROM {table}"
+    last, size = -(2**63), CHUNK_ROWS
+    while size == CHUNK_ROWS:
+        chunk = _query(
+            part, f"{select} WHERE rowid > {last} ORDER BY rowid LIMIT {CHUNK_ROWS}"
+        )
+        yield chunk.drop(columns="_row")
+        last, size = chunk["_row"].max(), len(chunk)
 
 
 def read(
@@ -55,10 +81,6 @@ def read(
     if filled:
         return pd.concat(filled, ignore_index=True)
     return chunks[0] if chunks else reduce(pd.DataFrame(columns=columns))
-
-
-def has_table(part: Path, table: str) -> bool:
-    return next(_chunks(part, table, ["visit_id"]), None) is not None
 
 
 def count_rows(part: Path, table: str) -> pd.Series:

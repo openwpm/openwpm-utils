@@ -50,6 +50,6 @@ def coverage(crawl: Crawl) -> pd.DataFrame:
             "sites with rows": (ok > 0).sum(),
             "share of ok sites": (ok > 0).mean(),
             "median rows per site": ok.median(),
-            "rows with visit_id -1": crawl.outside_visits,
+            "rows of no visit": crawl.outside_visits,
         }
     ).loc[ok.columns]

@@ -10,8 +10,6 @@ from openwpm_utils.crawl import OUTCOMES, RECORDED, Crawl, final_visits
 from openwpm_utils.records import SYMBOL
 from openwpm_utils.stats import column_means, log2_ratio
 
-SYMBOL_SET = "JS symbol set"
-
 
 def measures(final: pd.DataFrame, sites: pd.Index) -> pd.DataFrame:
     """What was recorded on each site; a visit that is not ok counts as 0."""
@@ -42,7 +40,8 @@ def match_symbols(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
 
 def count_found_in(matched: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     """Rows of match_symbols() per ``by`` and found_in."""
-    counts = matched.astype({"found_in": "str"}).groupby([*by, "found_in"]).size()
+    rows = matched.astype({"found_in": "str"})
+    counts = rows.groupby([*by, "found_in"], dropna=False).size()
     return counts.unstack("found_in", fill_value=0).reindex(
         columns=["both", "A only", "B only"], fill_value=0
     )
@@ -99,8 +98,8 @@ def _symbol_differences(
     return pd.DataFrame(
         {
             # Two empty sets are equal, so sites without any symbol get a 0.
-            SYMBOL_SET: 1 - counts["both"] / counts.sum(axis=1),
-            "JS symbols": log2_ratio(
+            "JS symbol set": 1 - counts["both"] / counts.sum(axis=1),
+            "shared JS symbols": log2_ratio(
                 counts["both"] + counts["A only"], counts["both"] + counts["B only"]
             ),
             "JS calls": log2_ratio(calls.calls_a, calls.calls_b),
@@ -114,7 +113,7 @@ def differences(
     """Signed differences per site (rows) and measure (columns).
 
     log2_ratio() for counts, 1 - Jaccard index for the symbol sets. Symbols are
-    limited to the given (symbol, operation) pairs.
+    limited to the given (symbol, operation) pairs, those that all crawls recorded.
     """
     final_a, final_b = final_visits(a), final_visits(b)
     counts_a, counts_b = measures(final_a, sites), measures(final_b, sites)
@@ -133,7 +132,7 @@ def distance_table(ab: pd.DataFrame, floors: list[pd.DataFrame]) -> pd.DataFrame
     each floor for two crawls of the same configuration.
     """
     distances = {f"floor {i}": floor.abs() for i, floor in enumerate(floors, 1)}
-    excess = ab.abs() - sum(distances.values()) / len(floors)
+    excess = (ab.abs() - sum(distances.values()) / len(floors))[ab.columns]
     return pd.DataFrame(
         {
             "A-B": ab.abs().mean(),
@@ -148,4 +147,4 @@ def shift_table(ab: pd.DataFrame, floors: list[pd.DataFrame]) -> pd.DataFrame:
     pairs = {"A-B": ab, **{f"floor {i}": f for i, f in enumerate(floors, 1)}}
     shifts = [column_means(signed, name) for name, signed in pairs.items()]
     table = pd.concat(shifts, axis=1).loc[ab.columns]
-    return table.drop(index=SYMBOL_SET, errors="ignore")
+    return table.drop(index="JS symbol set", errors="ignore")
