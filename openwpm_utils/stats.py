@@ -23,15 +23,18 @@ def log2_ratio(a: SeriesOrFrame, b: SeriesOrFrame) -> SeriesOrFrame:
 def site_mean(values: pd.Series, weights: pd.Series | None = None) -> Estimate:
     """Mean over sites, or sum(values) / sum(weights), with its 95 % interval.
 
-    ``values`` has one entry per site. The bootstrap draws whole sites: the rows of
-    one page depend on each other, so resampling rows would treat a page with 10,000
-    calls as 10,000 observations and give an interval that is far too narrow.
+    ``values`` has one entry per site, ``weights`` the same sites in the same order.
+    The bootstrap draws whole sites: the rows of one page depend on each other, so
+    resampling rows would treat a page with 10,000 calls as 10,000 observations and
+    give an interval that is far too narrow.
 
     The interval is too narrow with few sites, or if a few sites hold most of the total,
     even with hundreds of sites. Below MIN_SITES it is NaN.
     """
     if values.isna().any():
         raise ValueError(f"{values.isna().sum()} of {len(values)} sites have no value")
+    if weights is not None and not weights.index.equals(values.index):
+        raise ValueError("values and weights need the same sites in the same order")
     x = values.to_numpy(float)
     w = np.ones_like(x) if weights is None else weights.to_numpy(float)
     mean = float(x.sum() / w.sum()) if w.any() else np.nan
