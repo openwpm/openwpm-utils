@@ -242,7 +242,7 @@ def test_several_files(tmp_path: Path) -> None:
     first = write_sqlite(tmp_path / "1.sqlite", visit(1, "a.com", *TIMEOUT, dtg="1"))
     write_sqlite(tmp_path / "2" / "crawl.sqlite", visit(2, "a.com", *OK, dtg="2"))
     (tmp_path / "killed-at-start.sqlite").touch()
-    with pytest.warns(UserWarning, match="has no tables"):
+    with pytest.warns(UserWarning, match="has no site_visits table"):
         crawl = load(tmp_path, jobs=2)
     assert final_visits(crawl).visit_id.to_dict() == {"a.com": 2}
 
@@ -251,9 +251,24 @@ def test_several_files(tmp_path: Path) -> None:
         load(tmp_path)
 
 
+def test_file_without_visits(tmp_path: Path) -> None:
+    lost = {"http_requests": [{"visit_id": -1}] * 3}
+    write_sqlite(tmp_path / "1.sqlite", lost)
+    with pytest.raises(ValueError, match="no visits"):
+        load(tmp_path)
+
+    write_sqlite(tmp_path / "2.sqlite", visit(1, "a.com", *OK, requests=2))
+    table = quality.coverage(load(tmp_path))
+    assert [*table.loc["http_requests", ["rows", "rows of no visit"]]] == [2, 3]
+
+
 def test_no_crawl(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load(tmp_path)
+    text = tmp_path / "notes.txt"
+    text.write_text("not a database " * 100)
+    with pytest.raises(ValueError, match=r"notes\.txt: .*not a database$"):
+        load(text)
 
 
 def test_a_running_crawl_can_write(
@@ -272,6 +287,14 @@ def test_a_running_crawl_can_write(
     assert read.request_id.to_list() == [0, 1, 2]
 
 
+def test_locked(tmp_path: Path) -> None:
+    path = write_sqlite(tmp_path / "crawl.sqlite", visit(1, "a.com", *OK))
+    with closing(sqlite3.connect(path)) as crawl:
+        crawl.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(ValueError, match=r"locked.*wait until it has ended"):
+            load(path)
+
+
 def test_killed_while_writing(tmp_path: Path) -> None:
     path = write_sqlite(tmp_path / "crawl.sqlite", visit(1, "a.com", *OK, requests=900))
     killed = """if True:
@@ -282,14 +305,11 @@ def test_killed_while_writing(tmp_path: Path) -> None:
         os._exit(0)
     """
     subprocess.run([sys.executable, "-c", killed, path], check=True)
-    with pytest.raises(ValueError, match=r"crawl\.sqlite.*open the copy once"):
+    with pytest.raises(ValueError, match=r"crawl\.sqlite.*open the file once"):
         load(path)
 
     # The remedy that the message names.
-    copy = tmp_path / "copy.sqlite"
-    shutil.copy(path, copy)
-    shutil.copy(f"{path}-journal", f"{copy}-journal")
-    with closing(sqlite3.connect(copy)) as db:
+    with closing(sqlite3.connect(path)) as db:
         db.execute("SELECT * FROM site_visits").fetchall()
-    assert not os.path.exists(f"{copy}-journal")
-    assert load(copy).visits.loc[1, "third-party requests"] == 899
+    assert not os.path.exists(f"{path}-journal")
+    assert load(path).visits.loc[1, "third-party requests"] == 899

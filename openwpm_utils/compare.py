@@ -131,6 +131,9 @@ def distance_table(ab: pd.DataFrame, floors: list[pd.DataFrame]) -> pd.DataFrame
     ``ab`` and ``floors`` are what differences() or outcome_differences() returned,
     each floor for two crawls of the same configuration.
     """
+    for i, floor in enumerate(floors, 1):
+        if missing := [name for name in ab if name not in floor]:
+            raise ValueError(f"floor {i} lacks {missing}, which A and B both have")
     distances = {f"floor {i}": floor.abs() for i, floor in enumerate(floors, 1)}
     excess = (ab.abs() - sum(distances.values()) / len(floors))[ab.columns]
     return pd.DataFrame(

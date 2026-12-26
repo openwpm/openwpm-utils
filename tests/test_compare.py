@@ -106,5 +106,8 @@ def test_distance_and_shift() -> None:
     assert row["excess"] == pytest.approx((6 + 5 + 2 - 5) / 20)
     assert row["excess low"] < 0 < row["excess"] < row["excess high"]
 
+    with pytest.raises(ValueError, match=r"floor 2 lacks \['new'\]"):
+        compare.distance_table(ab.assign(new=1), [floors[0].assign(new=1), floors[1]])
+
     shift = compare.shift_table(ab, floors).loc["n"]
     assert [*shift[["A-B", "floor 1", "floor 2"]]] == [0, 2 / 20, -10 / 20]

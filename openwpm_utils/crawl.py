@@ -149,14 +149,16 @@ def load(
     for part, crawl in zip(parts, loaded, strict=True):
         if crawl is None:
             warnings.warn(
-                f"{part} has no tables, its process never started crawling",
+                f"{part} has no site_visits table: it is not a crawl, or its process "
+                "never started crawling",
                 stacklevel=2,
             )
-    crawls = [crawl for crawl in loaded if crawl is not None and len(crawl.visits)]
+    with_tables = [crawl for crawl in loaded if crawl is not None]
+    crawls = [crawl for crawl in with_tables if len(crawl.visits)]
     if not crawls:
         raise ValueError(f"no visits in {path}")
     visits = pd.concat([crawl.visits for crawl in crawls])
-    outside = pd.concat([crawl.outside_visits for crawl in crawls], axis=1).sum(axis=1)
+    outside = pd.concat([c.outside_visits for c in with_tables], axis=1).sum(axis=1)
     if not set(COOKIE_TABLES) & set(visits):
         # Parquet without any storage record. Missing, it would not be compared.
         visits[COOKIE_TABLES[0]] = 0

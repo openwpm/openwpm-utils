@@ -27,7 +27,8 @@ def site_mean(values: pd.Series, weights: pd.Series | None = None) -> Estimate:
     one page depend on each other, so resampling rows would treat a page with 10,000
     calls as 10,000 observations and give an interval that is far too narrow.
 
-    With few sites the interval would be too narrow as well: below MIN_SITES it is NaN.
+    The interval is too narrow with few sites, or if a few sites hold most of the total,
+    even with hundreds of sites. Below MIN_SITES it is NaN.
     """
     if values.isna().any():
         raise ValueError(f"{values.isna().sum()} of {len(values)} sites have no value")

@@ -28,11 +28,16 @@ def _query(file: Path, sql: str) -> pd.DataFrame:
         with closing(sqlite3.connect(uri, uri=True)) as db:
             return pd.read_sql_query(sql, db)
     except (sqlite3.Error, pd.errors.DatabaseError) as e:
-        raise ValueError(
-            f"cannot read {file}: {e}. Wait until the crawl has ended. If it was "
-            "killed while writing, copy the file and its -journal, and open the copy "
-            "once read-write."
-        ) from e
+        # pandas wraps the error of sqlite3. READONLY: there is a journal to roll back.
+        code = getattr(e.__cause__ or e, "sqlite_errorcode", 0) & 0xFF
+        advice = ""
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_READONLY):
+            advice = (
+                ". If the crawl is still running, wait until it has ended. If it was "
+                "killed while writing, open the file once read-write: SQLite then "
+                "undoes the unfinished write"
+            )
+        raise ValueError(f"cannot read {file}: {e}{advice}") from e
 
 
 def table_columns(part: Path, table: str) -> set[str]:

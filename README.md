@@ -6,8 +6,8 @@ quality of a crawl and compare crawls.
     pip install openwpm-utils
 
 A crawl is a SQLite file, a Parquet directory, or a directory with several of either.
-Wait until it has ended, or load a copy: while a file is read, OpenWPM cannot write to it
-and may lose records. Crawls made before OpenWPM v0.10 are not supported.
+Wait until it has ended: while a file is read, OpenWPM cannot write to it and may lose
+records. Crawls made before OpenWPM v0.10 are not supported.
 
 ```python
 from openwpm_utils import final_visits, load, read_table, site_mean
