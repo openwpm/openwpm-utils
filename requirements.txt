@@ -1,9 +1,0 @@
-boto3
-domain_utils
-jsbeautifier
-pandas
-plyvel
-pyarrow
-pyspark
-s3fs
-abp-blocklist-parser
